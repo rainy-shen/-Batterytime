@@ -116,7 +116,7 @@ sudo rm /etc/sudoers.d/batterytime
 - 电池数据：`ioreg -rn AppleSmartBattery`（Voltage / Amperage / CurrentCapacity / CycleCount / Temperature）
 - 剩余时间：`pmset -g batt`（系统估算）
 - 功率：`|Amperage| × Voltage`，单位 W
-- 图标：`NSImage` + `NSBezierPath` 手绘电池轮廓、填充和文字，非 template 图片，跟随深/浅色模式重绘
+- 图标：`NSImage` + `NSBezierPath` 手绘电池轮廓、填充和文字，非 template 图片；颜色取自**菜单栏按钮真实的 `effectiveAppearance`**（跟随壁纸明暗，而不是 App 自身外观），每次刷新重绘
 
 ## 后续可以加
 

@@ -154,9 +154,15 @@ func drawBatteryIcon(text: String, level: Double, charging: Bool) {
     s.draw(at: NSPoint(x: body.midX - ts.width / 2, y: body.midY - ts.height / 2))
 }
 
-func batteryIcon(text: String, level: Double, charging: Bool) -> NSImage {
+/// 用「菜单栏按钮自身的真实外观」绘制，而不是 `NSApp.effectiveAppearance`。
+///
+/// 菜单栏的明暗由壁纸和系统外观共同决定，可能和 App 自身外观不一致
+/// （典型：深色模式下用亮壁纸，菜单栏是浅色，但 App 仍是 darkAqua）。
+/// 用错来源就会把白色图标画在浅色菜单栏上、或黑色图标画在深色菜单栏上，
+/// 表现为「不会跟随背景自动切换黑白」。
+func batteryIcon(text: String, level: Double, charging: Bool, appearance: NSAppearance) -> NSImage {
     let image = NSImage(size: NSSize(width: 39, height: 18), flipped: false) { _ in
-        NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
+        appearance.performAsCurrentDrawingAppearance {
             drawBatteryIcon(text: text, level: level, charging: charging)
         }
         return true
@@ -185,6 +191,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let systemBatteryItem = NSMenuItem(title: "系统电池图标…", action: nil, keyEquivalent: "")
     private let lowPowerItem = NSMenuItem(title: "低电量模式", action: nil, keyEquivalent: "")
     private var powerSource: CFRunLoopSource?
+
+    /// 菜单栏按钮的真实外观：图标颜色以它为准，而不是 App 自身外观。
+    /// 菜单栏明暗由壁纸+系统外观共同决定，可能和 App 外观不一致。
+    /// 由 1 秒定时器每轮重新读取（不依赖 KVO，避免设置 image 反过来触发观察造成死循环）。
+    private var buttonAppearance: NSAppearance {
+        statusItem?.button?.effectiveAppearance ?? NSApp.effectiveAppearance
+    }
 
     private var launchAgentPath: String {
         (("~/Library/LaunchAgents/com.local.batterytime.plist") as NSString).expandingTildeInPath
@@ -290,7 +303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         estimate = readSystemEstimate()
 
         if ProcessInfo.processInfo.environment["BT_DEBUG"] != nil {
-            let line = "\(Date()) level=\(info?.level ?? -1) charging=\(info?.charging ?? false) est=\(estimate.minutes.map(String.init) ?? "nil")\n"
+            let line = "\(Date()) level=\(info?.level ?? -1) charging=\(info?.charging ?? false) est=\(estimate.minutes.map(String.init) ?? "nil") app=\(NSApp.effectiveAppearance.name.rawValue) btn=\(buttonAppearance.name.rawValue)\n"
             if let fh = FileHandle(forWritingAtPath: "/tmp/batterytime.log") {
                 fh.seekToEndOfFile(); fh.write(line.data(using: .utf8)!); fh.closeFile()
             } else {
@@ -317,7 +330,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             text = "\(Int(level))%"
         }
 
-        statusItem.button?.image = batteryIcon(text: text, level: level / 100.0, charging: plugged)
+        statusItem.button?.image = batteryIcon(text: text, level: level / 100.0,
+                                              charging: plugged, appearance: buttonAppearance)
 
         var tip = "电量 \(Int(level))%"
         if charging { tip += " · 充电中" } else if plugged { tip += " · 已接电源" } else { tip += " · 使用电池" }
@@ -556,16 +570,23 @@ if CommandLine.arguments.contains("--once") {
     exit(0)
 }
 if CommandLine.arguments.contains("--icon") {
-    // 生成放大预览图：左放电、右充电；加 --light 看浅色模式
+    // 生成放大预览图：左放电、右充电；加 --light / --dark / --vibrant-dark 指定外观
     _ = NSApplication.shared
+    let drawAppearance: NSAppearance
     if CommandLine.arguments.contains("--light") {
-        NSApp.appearance = NSAppearance(named: .aqua)
+        drawAppearance = NSAppearance(named: .aqua)!
+    } else if CommandLine.arguments.contains("--dark") {
+        drawAppearance = NSAppearance(named: .darkAqua)!
+    } else if CommandLine.arguments.contains("--vibrant-dark") {
+        drawAppearance = NSAppearance(named: .vibrantDark)!
+    } else {
+        drawAppearance = NSApp.effectiveAppearance
     }
     let args = CommandLine.arguments
     let idx = args.firstIndex(of: "--icon") ?? 0
     let path = (idx + 1 < args.count && !args[idx + 1].hasPrefix("--")) ? args[idx + 1] : "icon.png"
     let scale: CGFloat = 6
-    let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let dark = drawAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
                                pixelsWide: Int(78 * scale), pixelsHigh: Int(18 * scale),
                                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
@@ -577,14 +598,14 @@ if CommandLine.arguments.contains("--icon") {
     ctx.scaleBy(x: scale, y: scale)
     NSColor(calibratedWhite: dark ? 0.12 : 0.95, alpha: 1).setFill()
     NSRect(x: 0, y: 0, width: 78, height: 18).fill()
-    NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
+    drawAppearance.performAsCurrentDrawingAppearance {
         drawBatteryIcon(text: "8:14", level: 0.93, charging: false)
         ctx.translateBy(x: 39, y: 0)
         drawBatteryIcon(text: "0:44", level: 0.62, charging: true)
     }
     NSGraphicsContext.restoreGraphicsState()
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
-    print("wrote \(path) dark=\(dark)")
+    print("wrote \(path) dark=\(dark) appearance=\(drawAppearance.name.rawValue)")
     exit(0)
 }
 
